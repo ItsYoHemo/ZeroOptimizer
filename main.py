@@ -8,6 +8,8 @@ import datetime
 import platform
 import subprocess
 import threading
+import urllib.request
+import webbrowser
 import winreg
 import psutil
 import customtkinter as ctk
@@ -18,7 +20,7 @@ import license_system
 import support_module as support
 
 # ================= إعداد الإصدار والمظهر والمسارات =================
-APP_VERSION = "v1.2"
+APP_VERSION = "v0.5"
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
@@ -543,6 +545,10 @@ class ZeroOptimizerApp(ctk.CTk):
         self._ess_filter = "all"
         self._ess_search = ""
         self._timer_after_id = None
+        self._active_scroll = None
+
+        # تفعيل السكرول بعجلة الماوس على أي CTkScrollableFrame نشط
+        self.bind_all("<MouseWheel>", self._on_global_mousewheel, add="+")
 
         # --- تحميل الخلفية مع بلور ناعم ---
         self.original_bg = None
@@ -593,22 +599,22 @@ class ZeroOptimizerApp(ctk.CTk):
         self.btn_dashboard = ctk.CTkButton(self.sidebar, text="  Dashboard", command=self.show_dashboard, **nav_style)
         self.btn_dashboard.grid(row=3, column=0, padx=16, pady=4, sticky="ew")
 
-        self.btn_essentials = ctk.CTkButton(self.sidebar, text="  Essentials", command=self.show_essentials, **nav_style)
+        self.btn_essentials = ctk.CTkButton(self.sidebar, text="  Essentials", command=lambda: self._guard_premium(self.show_essentials, "Essentials"), **nav_style)
         self.btn_essentials.grid(row=4, column=0, padx=16, pady=4, sticky="ew")
 
-        self.btn_optimize = ctk.CTkButton(self.sidebar, text="  Optimize", command=self.show_optimize, **nav_style)
+        self.btn_optimize = ctk.CTkButton(self.sidebar, text="  Optimize", command=lambda: self._guard_premium(self.show_optimize, "Optimize"), **nav_style)
         self.btn_optimize.grid(row=5, column=0, padx=16, pady=4, sticky="ew")
 
-        self.btn_boost = ctk.CTkButton(self.sidebar, text="  Boost Up", command=self.show_boost, **nav_style)
+        self.btn_boost = ctk.CTkButton(self.sidebar, text="  Boost Up", command=lambda: self._guard_premium(self.show_boost, "Boost Up"), **nav_style)
         self.btn_boost.grid(row=6, column=0, padx=16, pady=4, sticky="ew")
 
-        self.btn_games = ctk.CTkButton(self.sidebar, text="  Games", command=self.show_games, **nav_style)
+        self.btn_games = ctk.CTkButton(self.sidebar, text="  Games", command=lambda: self._guard_premium(self.show_games, "Games"), **nav_style)
         self.btn_games.grid(row=7, column=0, padx=16, pady=4, sticky="ew")
 
-        self.btn_oldfix = ctk.CTkButton(self.sidebar, text="  Old Fix", command=self.show_oldfix, **nav_style)
+        self.btn_oldfix = ctk.CTkButton(self.sidebar, text="  Old Fix", command=lambda: self._guard_premium(self.show_oldfix, "Old Fix"), **nav_style)
         self.btn_oldfix.grid(row=8, column=0, padx=16, pady=4, sticky="ew")
 
-        self.btn_backups = ctk.CTkButton(self.sidebar, text="  Backups", command=self.show_backups, **nav_style)
+        self.btn_backups = ctk.CTkButton(self.sidebar, text="  Backups", command=lambda: self._guard_premium(self.show_backups, "Backups"), **nav_style)
         self.btn_backups.grid(row=9, column=0, padx=16, pady=4, sticky="ew")
 
         self.btn_settings = ctk.CTkButton(self.sidebar, text="  Settings", command=self.show_settings, **nav_style)
@@ -640,6 +646,47 @@ class ZeroOptimizerApp(ctk.CTk):
         self.is_dashboard_active = False
         self._last_size = (1160, 720)
         self.show_dashboard()
+        self.after(1500, self._check_for_updates_async)
+
+    def _on_global_mousewheel(self, event):
+        sc = self._active_scroll
+        if sc is not None and sc.winfo_exists():
+            try:
+                canvas = sc._parent_canvas
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            except Exception:
+                pass
+
+    def _has_paid_plan(self) -> bool:
+        lic = license_system.load_license()
+        plan = str(lic.get("plan", "FREE")).upper()
+        return plan in ("PRO", "ULTRA")
+
+    def _guard_premium(self, fn, page_name: str):
+        if self._has_paid_plan():
+            fn()
+        else:
+            self.show_locked_page(page_name)
+
+    def show_locked_page(self, page_name: str):
+        self.clear_main()
+        card = ctk.CTkFrame(
+            self.main_frame, corner_radius=12,
+            fg_color="#000001", border_width=1, border_color="#ef4444"
+        )
+        card.grid(row=2, column=0, columnspan=3, padx=60, pady=120, sticky="ew")
+        self._make_transparent(card, "#000001")
+        ctk.CTkLabel(card, text="🔒  Locked Feature", font=ctk.CTkFont(size=22, weight="bold"), text_color="#ef4444").pack(pady=(28, 8))
+        ctk.CTkLabel(
+            card,
+            text=f"قسم ({page_name}) مقفل حالياً على باقة FREE.\nيرجى تفعيل اشتراك PRO أو ULTRA من صفحة Settings لفتح جميع الميزات.",
+            font=ctk.CTkFont(size=13), text_color="#e4e4e7", justify="center"
+        ).pack(pady=(0, 18))
+        ctk.CTkButton(
+            card, text="Go to Settings", width=160, height=36,
+            fg_color="#18181b", border_width=1, border_color="#38bdf8",
+            hover_color="#27272a", command=self.show_settings
+        ).pack(pady=(0, 28))
 
     def _make_transparent(self, widget, color):
         try:
@@ -660,6 +707,7 @@ class ZeroOptimizerApp(ctk.CTk):
 
     def clear_main(self):
         self.is_dashboard_active = False
+        self._active_scroll = None
         if self._timer_after_id:
             try:
                 self.after_cancel(self._timer_after_id)
@@ -691,6 +739,9 @@ class ZeroOptimizerApp(ctk.CTk):
         return ready, check, issue
 
     def _run_overview_scan_async(self):
+        if not self._has_paid_plan():
+            self.show_locked_page("Full Scan")
+            return
         if self._is_scanning:
             return
         self._is_scanning = True
@@ -852,7 +903,7 @@ class ZeroOptimizerApp(ctk.CTk):
             self.gpu_detail_lbl.configure(text="NVIDIA GPU not detected")
 
         self.after(1000, self.update_stats)
-        # ================= Essentials (32 فحصاً + فلاتر مرتبة + بحث متوسّع + شفافية) =================
+        # ================= Essentials (32 فحصاً + سكرول + شرح منبثق + تثبيت winget) =================
     def show_essentials(self):
         self.clear_main()
         self.highlight_nav(self.btn_essentials)
@@ -880,7 +931,7 @@ class ZeroOptimizerApp(ctk.CTk):
         )
         self.ess_status_lbl.grid(row=1, column=0, columnspan=3, padx=25, pady=(0, 8), sticky="w")
 
-        # شريط الفلاتر والبحث: Ready -> Check -> Issue -> N/A -> All -> Search...
+        # شريط الفلاتر والبحث
         bar = ctk.CTkFrame(self.main_frame, fg_color="transparent")
         bar.grid(row=2, column=0, columnspan=3, padx=25, pady=(0, 8), sticky="ew")
 
@@ -903,7 +954,6 @@ class ZeroOptimizerApp(ctk.CTk):
                 command=lambda k=f_key: self._set_ess_filter(k)
             ).pack(side="left", padx=(0, 6))
 
-        # شريط البحث: قصير ويتوسّع عند الضغط عليه
         search_var = ctk.StringVar(value=self._ess_search)
         search_entry = ctk.CTkEntry(
             bar, textvariable=search_var, placeholder_text="Search...",
@@ -925,6 +975,7 @@ class ZeroOptimizerApp(ctk.CTk):
         self.ess_scroll = ctk.CTkScrollableFrame(self.main_frame, fg_color="transparent")
         self.ess_scroll.grid(row=3, column=0, columnspan=3, padx=20, pady=(0, 14), sticky="nsew")
         self.main_frame.grid_rowconfigure(3, weight=1)
+        self._active_scroll = self.ess_scroll
         self._render_essentials_list()
 
     def _set_ess_filter(self, f_key: str):
@@ -935,17 +986,79 @@ class ZeroOptimizerApp(ctk.CTk):
         self._ess_search = text
         self._render_essentials_list()
 
-    def _show_ess_help(self, item: dict):
-        messagebox.showinfo(item["title"], item.get("help", "System diagnostic check."))
+    def _show_ess_help(self, item: dict, status: str, detail: str):
+        win = ctk.CTkToplevel(self)
+        win.title(item["title"])
+        win.geometry("460x260")
+        win.resizable(False, False)
+        win.configure(fg_color="#09090b")
+        win.grab_set()
+        win.focus_force()
+
+        col = STATUS_COLORS.get(status, "#38bdf8")
+        ctk.CTkLabel(
+            win, text=item["title"],
+            font=ctk.CTkFont(size=18, weight="bold"), text_color="#ffffff"
+        ).pack(anchor="w", padx=22, pady=(20, 6))
+
+        ctk.CTkLabel(
+            win, text=f"Status: {status.upper()}  •  {detail}",
+            font=ctk.CTkFont(size=12, weight="bold"), text_color=col, wraplength=410, justify="left"
+        ).pack(anchor="w", padx=22, pady=(0, 12))
+
+        ctk.CTkLabel(
+            win, text=item.get("help", "System diagnostic check."),
+            font=ctk.CTkFont(size=13), text_color="#d4d4d8", wraplength=410, justify="left"
+        ).pack(anchor="w", padx=22, pady=(0, 20))
+
+        ctk.CTkButton(
+            win, text="Close", width=120, height=34,
+            fg_color="#18181b", border_width=1, border_color="#52525b",
+            hover_color="#27272a", command=win.destroy
+        ).pack(pady=(0, 18))
+
+    def _run_winget_or_url(self, title: str, winget_ids: list, fallback_url: str):
+        winget_exe = (self._support_data or {}).get("winget_exe") or shutil.which("winget")
+        if winget_exe and winget_ids:
+            cmds = " & ".join([f'"{winget_exe}" install -e --id {wid} --accept-package-agreements --accept-source-agreements' for wid in winget_ids])
+            try:
+                subprocess.Popen(f'start "{title}" cmd /k "{cmds}"', shell=True)
+                self.ess_status_lbl.configure(text=f"Installing {title} via winget...", text_color="#38bdf8")
+                return
+            except Exception as e:
+                messagebox.showerror("Install Error", f"Failed to launch installer:\n{e}")
+        webbrowser.open(fallback_url)
+        self.ess_status_lbl.configure(text=f"Opened official download page for {title}.", text_color="#fbbf24")
 
     def _handle_ess_action(self, item: dict):
         cid = item["id"]
-        if cid == "crash_dumps" and hasattr(support, "collect_crash_files_zip"):
-            ok, msg = support.collect_crash_files_zip()
-            self.ess_status_lbl.configure(text=msg, text_color="#4ade80" if ok else "#f87171")
-        elif cid == "win_time" and hasattr(support, "sync_windows_time"):
-            ok, msg = support.sync_windows_time()
-            self.ess_status_lbl.configure(text=msg, text_color="#4ade80" if ok else "#fbbf24")
+        if cid == "vcredist":
+            missing_vc = (self._support_data or {}).get("missing_vc", [])
+            wids = [support.VC_WINGET_MAP[k] for k in missing_vc if k in support.VC_WINGET_MAP]
+            if not wids:
+                wids = ["Microsoft.VCRedist.2015+.x64", "Microsoft.VCRedist.2015+.x86"]
+            self._run_winget_or_url("Visual C++ Runtimes", wids, "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist")
+        elif cid == "dotnet":
+            self._run_winget_or_url(".NET Runtimes", ["Microsoft.DotNet.DesktopRuntime.8", "Microsoft.DotNet.DesktopRuntime.10"], "https://dotnet.microsoft.com/en-us/download")
+        elif cid == "directx":
+            self._run_winget_or_url("DirectX Runtime", ["Microsoft.DirectX"], "https://www.microsoft.com/en-us/download/details.aspx?id=35")
+        elif cid == "webview2":
+            self._run_winget_or_url("Edge WebView2", ["Microsoft.EdgeWebView2Runtime"], "https://developer.microsoft.com/en-us/microsoft-edge/webview2/")
+        elif cid == "crash_dumps":
+            md_dir = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Minidump")
+            app_dir = os.path.join(os.environ.get("LOCALAPPDATA", ""), "CrashDumps")
+            target = md_dir if os.path.isdir(md_dir) else app_dir
+            if os.path.isdir(target):
+                os.startfile(target)
+                self.ess_status_lbl.configure(text=f"Opened crash logs folder: {target}", text_color="#4ade80")
+            else:
+                messagebox.showinfo("Crash Dumps", "No Minidump or CrashDumps folders found.")
+        elif cid == "win_time":
+            try:
+                subprocess.Popen('cmd /c "sc config W32Time start= auto & net start W32Time & w32tm /resync"', shell=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                self.ess_status_lbl.configure(text="Windows Time sync command sent.", text_color="#4ade80")
+            except Exception as e:
+                self.ess_status_lbl.configure(text=f"Error: {e}", text_color="#ef4444")
         else:
             support.open_action_target(cid)
 
@@ -1004,17 +1117,18 @@ class ZeroOptimizerApp(ctk.CTk):
             title_row.pack(anchor="w")
             ctk.CTkLabel(title_row, text=item["title"], font=ctk.CTkFont(size=13, weight="bold")).pack(side="left")
             ctk.CTkButton(
-                title_row, text="?", width=20, height=20, corner_radius=10,
-                fg_color="transparent", border_width=1, border_color="#52525b",
-                text_color="#a1a1aa", hover_color="#27272a", font=ctk.CTkFont(size=10, weight="bold"),
-                command=lambda it=item: self._show_ess_help(it)
+                title_row, text="?", width=22, height=22, corner_radius=11,
+                fg_color="#18181b", border_width=1, border_color="#38bdf8",
+                text_color="#38bdf8", hover_color="#27272a", font=ctk.CTkFont(size=11, weight="bold"),
+                command=lambda it=item, st=status, dt=detail: self._show_ess_help(it, st, dt)
             ).pack(side="left", padx=(8, 0))
 
             ctk.CTkLabel(info, text=detail, font=ctk.CTkFont(size=11), text_color="#d4d4d8").pack(anchor="w")
 
             ctk.CTkButton(
-                card, text=item["action"], width=86, height=30, corner_radius=8,
-                fg_color="transparent", border_width=1, border_color="#52525b", hover_color="#27272a",
+                card, text=item["action"], width=88, height=30, corner_radius=8,
+                fg_color="#18181b", border_width=1, border_color="#a1a1aa",
+                text_color="#f4f4f5", hover_color="#27272a",
                 font=ctk.CTkFont(size=11, weight="bold"),
                 command=lambda it=item: self._handle_ess_action(it)
             ).pack(side="right", padx=(6, 12))
@@ -1031,7 +1145,7 @@ class ZeroOptimizerApp(ctk.CTk):
                 text_color="#a1a1aa", font=ctk.CTkFont(size=13)
             ).pack(pady=30)
 
-    # ================= Old Fix (شفاف بالكامل) =================
+    # ================= Old Fix =================
     def show_oldfix(self):
         self.clear_main()
         self.highlight_nav(self.btn_oldfix)
@@ -1187,26 +1301,26 @@ class ZeroOptimizerApp(ctk.CTk):
         self.highlight_nav(self.btn_optimize)
         lic = license_system.load_license()
         current_plan = lic.get("plan", "FREE").upper()
-        user_level = PLAN_LEVELS.get(current_plan, 0)
 
         ctk.CTkLabel(self.main_frame, text="Optimize", font=ctk.CTkFont(size=24, weight="bold")).grid(row=0, column=0, columnspan=3, padx=25, pady=(25, 4), sticky="w")
         self.opt_status = ctk.CTkLabel(self.main_frame, text=f"Active Plan: {current_plan}", text_color=PLAN_COLORS.get(current_plan, "#d4d4d8"), font=ctk.CTkFont(size=12, weight="bold"))
         self.opt_status.grid(row=1, column=0, columnspan=3, padx=25, pady=(0, 10), sticky="w")
 
         tweaks = [
-            ("game_dvr", "🟢 Disable Game DVR & Background Recording", "إيقاف تسجيل الألعاب بالخلفية لتقليل الاستهلاك.", "FREE", set_game_dvr),
-            ("power_plan", "🟢 High Performance Power Plan", "تفعيل خطة الطاقة القصوى لثبات التردد.", "FREE", set_high_performance_plan),
-            ("visual_fx", "🟢 Optimize Windows Visual Effects", "تقليل الحركات غير الضرورية لسرعة الاستجابة.", "FREE", set_visual_effects),
-            ("telemetry", "🟡 Disable Windows Telemetry", "تقليل خدمات تتبع البيانات في الخلفية.", "PRO", set_telemetry),
-            ("net_throttle", "🟡 Optimize Network Throttling", "تحسين استقرار البنج في الألعاب.", "PRO", set_network_throttling),
-            ("msi_mode", "🔵 Enable MSI Mode (GPU)", "تفعيل Message Signaled Interrupts لتقليل الـ Input Lag.", "ULTRA", set_msi_mode_gpu),
+            ("game_dvr", "🟢 Disable Game DVR & Background Recording", "إيقاف تسجيل الألعاب بالخلفية لتقليل الاستهلاك.", set_game_dvr),
+            ("power_plan", "🟢 High Performance Power Plan", "تفعيل خطة الطاقة القصوى لثبات التردد.", set_high_performance_plan),
+            ("visual_fx", "🟢 Optimize Windows Visual Effects", "تقليل الحركات غير الضرورية لسرعة الاستجابة.", set_visual_effects),
+            ("telemetry", "🟡 Disable Windows Telemetry", "تقليل خدمات تتبع البيانات في الخلفية.", set_telemetry),
+            ("net_throttle", "🟡 Optimize Network Throttling", "تحسين استقرار البنج في الألعاب.", set_network_throttling),
+            ("msi_mode", "🔵 Enable MSI Mode (GPU)", "تفعيل Message Signaled Interrupts لتقليل الـ Input Lag.", set_msi_mode_gpu),
         ]
 
         scroll = ctk.CTkScrollableFrame(self.main_frame, fg_color="transparent")
         scroll.grid(row=2, column=0, columnspan=3, padx=20, pady=5, sticky="nsew")
         self.main_frame.grid_rowconfigure(2, weight=1)
+        self._active_scroll = scroll
 
-        for key, title_text, desc_text, req_tier, action_fn in tweaks:
+        for key, title_text, desc_text, action_fn in tweaks:
             row_frame = ctk.CTkFrame(scroll, corner_radius=8, fg_color="#000001", border_width=1, border_color="#3f3f46")
             row_frame.pack(fill="x", pady=6, padx=5)
             self._make_transparent(row_frame, "#000001")
@@ -1215,19 +1329,11 @@ class ZeroOptimizerApp(ctk.CTk):
             ctk.CTkLabel(text_frame, text=title_text, font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w")
             ctk.CTkLabel(text_frame, text=desc_text, font=ctk.CTkFont(size=12), text_color="#d4d4d8").pack(anchor="w")
 
-            if user_level < PLAN_LEVELS.get(req_tier, 0):
-                btn_color = PLAN_COLORS.get(req_tier, "#fbbf24")
-                ctk.CTkButton(
-                    row_frame, text=f"🔒 {req_tier}", width=90, fg_color="transparent",
-                    border_width=1, border_color=btn_color, text_color=btn_color, hover_color="#27272a",
-                    command=lambda r=req_tier: self.opt_status.configure(text=f"This feature requires {r} Plan. Activate a key in Settings.", text_color=PLAN_COLORS.get(r, "#fbbf24"))
-                ).pack(side="right", padx=15)
-            else:
-                var = ctk.BooleanVar(value=self.tweak_states.get(key, False))
-                ctk.CTkSwitch(
-                    row_frame, text="", variable=var, progress_color="#38bdf8",
-                    command=lambda k=key, v=var, fn=action_fn: self.toggle_tweak(k, v.get(), fn)
-                ).pack(side="right", padx=15)
+            var = ctk.BooleanVar(value=self.tweak_states.get(key, False))
+            ctk.CTkSwitch(
+                row_frame, text="", variable=var, progress_color="#38bdf8",
+                command=lambda k=key, v=var, fn=action_fn: self.toggle_tweak(k, v.get(), fn)
+            ).pack(side="right", padx=15)
 
     def toggle_tweak(self, key, state, action_fn):
         self.tweak_states[key] = state
@@ -1298,6 +1404,7 @@ class ZeroOptimizerApp(ctk.CTk):
         self.games_scroll = ctk.CTkScrollableFrame(self.main_frame, fg_color="transparent")
         self.games_scroll.grid(row=2, column=0, columnspan=3, padx=20, pady=5, sticky="nsew")
         self.main_frame.grid_rowconfigure(2, weight=1)
+        self._active_scroll = self.games_scroll
 
     def populate_games_list(self):
         for w in self.games_scroll.winfo_children():
@@ -1353,6 +1460,7 @@ class ZeroOptimizerApp(ctk.CTk):
         self.backups_scroll = ctk.CTkScrollableFrame(self.main_frame, fg_color="transparent")
         self.backups_scroll.grid(row=4, column=0, columnspan=3, padx=20, pady=10, sticky="nsew")
         self.main_frame.grid_rowconfigure(4, weight=1)
+        self._active_scroll = self.backups_scroll
         self.refresh_backups_list()
 
     def _get_backups_dir(self):
@@ -1399,7 +1507,7 @@ class ZeroOptimizerApp(ctk.CTk):
             self._make_transparent(row, "#000001")
             ctk.CTkLabel(row, text=f"📄  {fname}", font=ctk.CTkFont(size=12)).pack(side="left", padx=15, pady=10)
 
-    # ================= Settings (مع التايمر الحي وإصلاح الكراش) =================
+    # ================= Settings =================
     def show_settings(self):
         self.clear_main()
         self.highlight_nav(self.btn_settings)
@@ -1523,6 +1631,87 @@ class ZeroOptimizerApp(ctk.CTk):
             self._timer_after_id = self.after(1000, _tick)
 
         _tick()
+
+    # ================= التحديث التلقائي من GitHub =================
+    def _check_for_updates_async(self):
+        def _ver_tuple(v: str):
+            nums = re.findall(r"\d+", str(v))
+            return tuple(int(x) for x in nums) if nums else (0,)
+
+        def worker():
+            try:
+                url = "https://api.github.com/repos/ItsYoHemo/ZeroOptimizer/releases/latest"
+                req = urllib.request.Request(url, headers={"User-Agent": "ZeroOptimizer-Updater"})
+                with urllib.request.urlopen(req, timeout=6) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+
+                latest_tag = str(data.get("tag_name", "")).strip()
+                if not latest_tag or _ver_tuple(latest_tag) <= _ver_tuple(APP_VERSION):
+                    return
+
+                download_url = None
+                for asset in data.get("assets", []):
+                    if str(asset.get("name", "")).lower().endswith(".exe"):
+                        download_url = asset.get("browser_download_url")
+                        break
+
+                if not download_url:
+                    return
+
+                def prompt():
+                    if messagebox.askyesno(
+                        "تحديث جديد متوفر!",
+                        f"يوجد إصدار جديد من Zero Optimizer ({latest_tag}).\n"
+                        f"الإصدار الحالي: {APP_VERSION}\n\n"
+                        f"هل تريد تحميل التحديث وتثبيته تلقائياً الآن؟"
+                    ):
+                        self._download_and_apply_update(download_url, latest_tag)
+
+                self.after(0, prompt)
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _download_and_apply_update(self, download_url: str, new_tag: str):
+        if not getattr(sys, "frozen", False):
+            messagebox.showinfo(
+                "وضع التطوير",
+                f"أنت تشغّل الكود مباشرة (main.py) وليس ملف EXE.\nرابط التحديث: {download_url}"
+            )
+            return
+
+        current_exe = sys.executable
+        new_exe = os.path.join(BASE_DIR, f"ZeroOptimizer_{new_tag}.exe")
+        bat_path = os.path.join(BASE_DIR, "update_zero.bat")
+
+        def worker():
+            try:
+                urllib.request.urlretrieve(download_url, new_exe)
+                bat_content = f"""@echo off
+timeout /t 2 /nobreak >nul
+:retry
+del /f /q "{current_exe}" >nul 2>&1
+if exist "{current_exe}" (
+    timeout /t 1 /nobreak >nul
+    goto retry
+)
+move /y "{new_exe}" "{current_exe}" >nul
+start "" "{current_exe}"
+del "%~f0"
+"""
+                with open(bat_path, "w", encoding="utf-8") as f:
+                    f.write(bat_content)
+
+                subprocess.Popen(
+                    ["cmd", "/c", bat_path],
+                    creationflags=subprocess.CREATE_NO_WINDOW
+                )
+                self.after(0, self.destroy)
+            except Exception as e:
+                self.after(0, lambda: messagebox.showerror("فشل التحديث", f"تعذر تحميل التحديث:\n{e}"))
+
+        threading.Thread(target=worker, daemon=True).start()
 
 
 if __name__ == "__main__":
