@@ -649,13 +649,15 @@ class ZeroOptimizerApp(ctk.CTk):
         self.after(1500, self._check_for_updates_async)
 
     def _on_global_mousewheel(self, event):
-        sc = self._active_scroll
-        if sc is not None and sc.winfo_exists():
-            try:
-                canvas = sc._parent_canvas
-                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-            except Exception:
-                pass
+    sc = self._active_scroll
+    if sc is not None and sc.winfo_exists():
+        try:
+            canvas = sc._parent_canvas
+            steps = max(1, int(abs(event.delta) / 120))
+            direction = -1 if event.delta > 0 else 1
+            canvas.yview_scroll(direction * steps * 4, "units")
+        except Exception:
+            pass
 
     def _has_paid_plan(self) -> bool:
         lic = license_system.load_license()
